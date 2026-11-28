@@ -1,0 +1,40 @@
+name: Fim-de-semana PrimeShop
+# Sábado 18:00 Luanda (17:00 UTC) pausa; domingo 18:00 Luanda religa. O GitHub pode atrasar 5-15 min.
+on:
+  schedule:
+    - cron: "0 17 * * 6"
+    - cron: "0 17 * * 0"
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "testar, pausar ou religar"
+        required: true
+        default: testar
+permissions:
+  contents: write
+concurrency: fim-de-semana
+jobs:
+  correr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Escolher o modo
+        env:
+          PEDIDO: ${{ github.event.inputs.modo }}
+        run: |
+          if [ -n "$PEDIDO" ]; then echo "MODO=$PEDIDO" >> "$GITHUB_ENV"
+          elif [ "$(date -u +%u)" = "6" ]; then echo "MODO=pausar" >> "$GITHUB_ENV"
+          else echo "MODO=religar" >> "$GITHUB_ENV"; fi
+      - name: Correr o robô
+        env:
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          NUNCA_RELIGAR: ${{ secrets.NUNCA_RELIGAR }}
+        run: python3 robo.py "$MODO"
+      - name: Guardar a lista
+        if: always()
+        run: |
+          git config user.name "robo-primeshop"
+          git config user.email "robo-primeshop@users.noreply.github.com"
+          git add estado
+          git diff --cached --quiet || { git commit -m "Lista $MODO $(date -u +%F)" && git push; }
