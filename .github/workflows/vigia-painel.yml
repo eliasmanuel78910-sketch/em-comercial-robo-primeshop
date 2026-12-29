@@ -1,0 +1,56 @@
+# Vigia de fora do servidor — painel «Pedidos ao vivo» (EM Comercial), desde 29/12/2026.
+# De 10 em 10 minutos pergunta ao servidor se o painel responde e se a leitura das conversas está boa.
+# Se não estiver, abre UM aviso (issue) neste repositório, atribuído ao dono, que o GitHub manda por email;
+# quando volta, fecha o aviso sozinho. Não leva chaves nem dados de clientes: o endereço está num segredo.
+name: vigia-painel
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: 'Só para ensaiar: escrever parado'
+        required: false
+        default: ''
+permissions:
+  issues: write
+concurrency:
+  group: vigia-painel
+  cancel-in-progress: false
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ver se o painel responde
+        env:
+          URL: ${{ secrets.PAINEL_SAUDE_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DONO: ${{ github.repository_owner }}
+          SIMULAR: ${{ github.event.inputs.simular }}
+        run: |
+          estado=ok
+          codigo=000
+          for i in 1 2 3; do
+            codigo=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$URL" || true)
+            [ "$codigo" = "200" ] && break
+            sleep 20
+          done
+          if [ "$codigo" = "503" ]; then estado=leitura; elif [ "$codigo" != "200" ]; then estado=servidor; fi
+          [ "$SIMULAR" = "parado" ] && estado=ensaio
+          aberta=$(gh issue list -R "$REPO" --label vigia-painel --state open --json number -q '.[0].number')
+          agora=$(TZ=Africa/Luanda date '+%d/%m %H:%M')
+          if [ "$estado" = "ok" ]; then
+            if [ -n "$aberta" ]; then gh issue close "$aberta" -R "$REPO" -c "Voltou a responder às $agora (hora de Luanda)."; fi
+            echo "painel a responder"
+          elif [ -z "$aberta" ]; then
+            case "$estado" in
+              leitura)  t="⚠ Painel: a leitura das conversas está parada"; c="O servidor responde, mas a leitura das conversas não acaba uma volta boa há mais de 10 minutos." ;;
+              servidor) t="⚠ Painel: o servidor não responde"; c="O servidor não respondeu a 3 tentativas seguidas." ;;
+              ensaio)   t="[ENSAIO — podes ignorar] Painel: aviso de fora do servidor"; c="Ensaio do aviso que vem de fora do servidor. Está tudo a funcionar." ;;
+            esac
+            gh issue create -R "$REPO" --title "$t" --label vigia-painel --assignee "$DONO" --body "$c Visto às $agora (hora de Luanda). Este aviso fecha-se sozinho quando voltar."
+          else
+            echo "continua parado; já avisado no aviso $aberta"
+          fi
